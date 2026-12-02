@@ -257,7 +257,7 @@ void showOLED() {
 
 void setup() {
   Serial.begin(115200);
-  stm32con.begin(9600); // Must match USART1 on STM32.
+  stm32con.begin(57600); // Must match USART1 on STM32 (only the MP3 module on USART6 is 9600).
   Wire.begin(D2, D1); // SDA = GPIO4, SCL = GPIO5
 
   if (!display.begin(SSD1306_SWITCHCAPVCC, 0x3C)) {
