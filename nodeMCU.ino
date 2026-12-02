@@ -87,6 +87,25 @@ void mqttCallback(char* topic, byte* payload, unsigned int length)
         return;
     }
 
+    // "P<1..3000>" plays /mp3/<nnnn>.mp3 via the STM32's MP3-TF-16P
+    if (length >= 2 && length <= 5 && payload[0] == 'P') {
+        unsigned int track = 0;
+        for (unsigned int i = 1; i < length; i++) {
+            if (payload[i] < '0' || payload[i] > '9') {
+                Serial.println("ERROR: Invalid track number");
+                return;
+            }
+            track = track * 10 + (payload[i] - '0');
+        }
+        if (track < 1 || track > 3000) {
+            Serial.println("ERROR: Track out of range");
+            return;
+        }
+        Serial.printf("Play track: %u\n", track);
+        stm32con.printf("P%u\n", track);
+        return;
+    }
+
     // Require exactly one character
     if (length != 1) {
         Serial.println("ERROR: Invalid payload length");
