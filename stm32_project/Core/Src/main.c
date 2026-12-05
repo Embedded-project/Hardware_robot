@@ -60,6 +60,10 @@ int16_t Accel_Z_RAW = 0;
 int16_t Gyro_X_RAW = 0;
 int16_t Gyro_Y_RAW = 0;
 int16_t Gyro_Z_RAW = 0;
+
+// MP3-TF-16P on USART6: plays /mp3/0001.mp3 .. /mp3/3000.mp3 from the microSD card
+#define MP3_VOLUME 20      // 0..30; module powers up at 30 on most clones
+#define MP3_MAX_TRACK 3000
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -177,27 +181,31 @@ static void UART_StartReceive(void)
 }
 
 
+// Frame: 7E FF 06 cmd ack(0) paramH paramL checksumH checksumL EF
+static void MP3_Send(uint8_t cmd, uint16_t param)
+{
+    uint8_t frame[10] = {0x7E, 0xFF, 0x06, cmd, 0x00, (uint8_t)(param >> 8), (uint8_t)param, 0, 0, 0xEF};
+    uint16_t checksum = 0;
+
+    for (uint8_t i = 1; i < 7; i++)
+        checksum -= frame[i];
+
+    frame[7] = (uint8_t)(checksum >> 8);
+    frame[8] = (uint8_t)checksum;
+    HAL_UART_Transmit(&huart6, frame, sizeof(frame), 50); // ~10 ms at 9600 baud
+}
+
 static void UART_ProcessReceivedData(void)
 {
     uint8_t data;
-<<<<<<< Updated upstream
-=======
 
     static int16_t mp3Track = -1;
->>>>>>> Stashed changes
 
     while (uartRxHead != uartRxTail)
     {
         data = uartRxBuffer[uartRxTail];
         uartRxTail = (uartRxTail + 1) % 256;
 
-<<<<<<< Updated upstream
-        // Forward received data to PC through USART2
-        HAL_UART_Transmit(&huart2, &data, 1, 100);
-
-        // Toggle LED when a newline is received
-        if (data == 'S')
-=======
         // MP3 track number parsing
         if (mp3Track >= 0 &&
             data >= '0' &&
@@ -219,7 +227,6 @@ static void UART_ProcessReceivedData(void)
         mp3Track = (data == 'P') ? 0 : -1;
 
         switch (data)
->>>>>>> Stashed changes
         {
             case 'S':
                 Motor_Stop();
@@ -1438,6 +1445,7 @@ int main(void)
   MX_I2C1_Init();
   MX_TIM3_Init();
   MX_TIM4_Init();
+  MX_USART6_UART_Init();
   /* USER CODE BEGIN 2 */
 
   HAL_TIM_PWM_Start(&htim3, TIM_CHANNEL_1);
@@ -1501,6 +1509,9 @@ int main(void)
   }
 
   UART_StartReceive();
+
+  // MP3 module ignores commands until its SD init finishes (~1-2 s); gyro calibration above takes ~3 s.
+  MP3_Send(0x06, MP3_VOLUME);
 
   // Timer initialization
   uint32_t lastIMU = HAL_GetTick();
