@@ -131,6 +131,26 @@ static float distanceMeters = 0.0f;
 static uint32_t previousDistanceTime = 0;
 static uint8_t distanceInitialized = 0;
 
+#define MOTOR_PWM_MAX       999U
+#define MOTOR_SPEED         300U  // 30% initial duty cycle
+
+#define MOTOR_LEFT_PWM      TIM_CHANNEL_1
+#define MOTOR_RIGHT_PWM     TIM_CHANNEL_2
+
+#define KY032_PORT          GPIOB
+#define KY032_PIN           GPIO_PIN_5
+
+#define MOTOR_STBY_PORT     GPIOC
+#define MOTOR_STBY_PIN      GPIO_PIN_4
+
+static char robotDirection = 'S';
+
+static uint8_t obstacleLatched = 0;
+static uint32_t obstacleClearSince = 0;
+
+// Used to keep the existing distance estimator
+// from integrating acceleration while stopped.
+static uint8_t robotMovingStraight = 0;
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -140,6 +160,13 @@ static void UART_StartReceive(void);
 static void UART_ProcessReceivedData(void);
 void MPU6050_Read_Accel(void);
 void MPU6050_Read_Gyro(void);
+static void ResetVelocity(void);
+void SetRGB(uint8_t,uint8_t,uint8_t);
+static void Motor_Stop(void);
+static void Motor_SetDirection(char direction);
+static void Motor_ProcessSafety(void);
+static void Motor_ResetObstacle(void);
+static void Motor_SetSpeed(uint16_t left, uint16_t right);
 /* USER CODE END PFP */
 
 /* Private user code ---------------------------------------------------------*/
@@ -153,34 +180,87 @@ static void UART_StartReceive(void)
 static void UART_ProcessReceivedData(void)
 {
     uint8_t data;
+<<<<<<< Updated upstream
+=======
+
+    static int16_t mp3Track = -1;
+>>>>>>> Stashed changes
 
     while (uartRxHead != uartRxTail)
     {
         data = uartRxBuffer[uartRxTail];
-
         uartRxTail = (uartRxTail + 1) % 256;
 
+<<<<<<< Updated upstream
         // Forward received data to PC through USART2
         HAL_UART_Transmit(&huart2, &data, 1, 100);
 
         // Toggle LED when a newline is received
         if (data == 'S')
+=======
+        // MP3 track number parsing
+        if (mp3Track >= 0 &&
+            data >= '0' &&
+            data <= '9')
         {
-            HAL_GPIO_TogglePin(GPIOA, GPIO_PIN_5);
-        } else if (data == 'F'){
-        	HAL_GPIO_WritePin(GPIOC, GPIO_PIN_0, GPIO_PIN_SET);
-        	HAL_GPIO_WritePin(GPIOC, GPIO_PIN_1, GPIO_PIN_SET);
-        } else if (data == 'L'){
-        	HAL_GPIO_WritePin(GPIOC, GPIO_PIN_0, GPIO_PIN_RESET);
-        	HAL_GPIO_WritePin(GPIOC, GPIO_PIN_1, GPIO_PIN_SET);
-        } else if (data == 'R'){
-        	HAL_GPIO_WritePin(GPIOC, GPIO_PIN_0, GPIO_PIN_SET);
-        	HAL_GPIO_WritePin(GPIOC, GPIO_PIN_1, GPIO_PIN_RESET);
-        } else if (data == 'B'){
-        	HAL_GPIO_WritePin(GPIOC, GPIO_PIN_0, GPIO_PIN_RESET);
-        	HAL_GPIO_WritePin(GPIOC, GPIO_PIN_1, GPIO_PIN_RESET);
+            mp3Track = mp3Track * 10 + (data - '0');
+
+            if (mp3Track > MP3_MAX_TRACK)
+                mp3Track = -1;
+
+            continue;
         }
 
+        if (mp3Track > 0)
+        {
+            MP3_Send(0x12, (uint16_t)mp3Track);
+        }
+
+        mp3Track = (data == 'P') ? 0 : -1;
+
+        switch (data)
+>>>>>>> Stashed changes
+        {
+            case 'S':
+                Motor_Stop();
+                SetRGB(50, 50, 50);
+                break;
+
+            case 'F':
+                Motor_SetDirection('F');
+
+                if (!obstacleLatched)
+                    SetRGB(50, 50, 0);
+
+                break;
+
+            case 'B':
+                Motor_SetDirection('B');
+
+                if (!obstacleLatched)
+                    SetRGB(100, 0, 0);
+
+                break;
+
+            case 'L':
+                Motor_SetDirection('L');
+
+                if (!obstacleLatched)
+                    SetRGB(50, 0, 50);
+
+                break;
+
+            case 'R':
+                Motor_SetDirection('R');
+
+                if (!obstacleLatched)
+                    SetRGB(0, 50, 50);
+
+                break;
+
+            default:
+                break;
+        }
     }
 }
 
@@ -295,9 +375,9 @@ static float NormalizeAngle(float angle)
     return angle;
 }
 
-static void PrintDataMPU(void)
-{
-    char message[128];
+//static void PrintDataMPU(void)
+//{
+//    char message[128];
 
 //    // Read accelerometer and gyroscope
 //    MPU6050_Read_Accel();
@@ -342,17 +422,17 @@ static void PrintDataMPU(void)
 //    }
 
     // Print angles through UART2
-    snprintf(message, sizeof(message),
-             "ANGLE: Roll=%.2f Pitch=%.2f Yaw=%.2f\r\n",
-             roll, pitch, yaw);
+//    snprintf(message, sizeof(message),
+//             "ANGLE: Roll=%.2f Pitch=%.2f Yaw=%.2f\r\n",
+//             roll, pitch, yaw);
 
-    HAL_UART_Transmit(
-        &huart2,
-        (uint8_t *)message,
-        strlen(message),
-        1000
-    );
-}
+//    HAL_UART_Transmit(
+//        &huart2,
+//        (uint8_t *)message,
+//        strlen(message),
+//        1000
+//    );
+//}
 
 static void ReadDataMPU(void)
 {
@@ -575,6 +655,20 @@ static void CalculateDistance(void)
 {
     uint32_t now = HAL_GetTick();
 
+    // Never integrate while stopped,
+    // turning or obstacle-locked.
+    if (obstacleLatched || !robotMovingStraight)
+    {
+        ResetVelocity();
+        return;
+    }
+
+    if (!imuInitialized)
+    {
+        ResetVelocity();
+        return;
+    }
+
     if (!distanceInitialized)
     {
         previousDistanceTime = now;
@@ -582,15 +676,18 @@ static void CalculateDistance(void)
         return;
     }
 
-    float dt = (now - previousDistanceTime) / 1000.0f;
+    float dt =
+        (now - previousDistanceTime) / 1000.0f;
+
     previousDistanceTime = now;
 
     if (dt <= 0.0f || dt > 0.05f)
     {
+        ResetVelocity();
         return;
     }
 
-    // Convert angles to radians
+    // Convert orientation to radians
     float r = roll * DEG_TO_RAD;
     float p = pitch * DEG_TO_RAD;
     float y = yaw * DEG_TO_RAD;
@@ -604,65 +701,45 @@ static void CalculateDistance(void)
     float cy = cosf(y);
     float sy = sinf(y);
 
-    // =====================================
-    // 1. Remove gravity (body coordinates)
-    // =====================================
+    // Remove estimated gravity in body coordinates
+    float linearAx = (Ax + sp) * GRAVITY;
+    float linearAy = (Ay - sr * cp) * GRAVITY;
+    float linearAz = (Az - cr * cp) * GRAVITY;
 
-    float linearAx = Ax + sp;
-
-    float linearAy = Ay - sr * cp;
-
-    float linearAz = Az - cr * cp;
-
-    // Convert acceleration to m/s^2
-    linearAx *= GRAVITY;
-    linearAy *= GRAVITY;
-    linearAz *= GRAVITY;
-
-    // =====================================
-    // 2. Transform to horizontal world frame
-    // =====================================
-
+    // Rotate horizontal acceleration to world coordinates
     float worldAx =
-        (cy * cp) * linearAx
+        cy * cp * linearAx
       + (cy * sp * sr - sy * cr) * linearAy
       + (cy * sp * cr + sy * sr) * linearAz;
 
     float worldAy =
-        (sy * cp) * linearAx
+        sy * cp * linearAx
       + (sy * sp * sr + cy * cr) * linearAy
       + (sy * sp * cr - cy * sr) * linearAz;
 
-    // =====================================
-    // 3. Apply a basic noise threshold
-    // =====================================
-
+    // Suppress small acceleration readings
     if (fabsf(worldAx) < ACCEL_DEADBAND)
         worldAx = 0.0f;
 
     if (fabsf(worldAy) < ACCEL_DEADBAND)
         worldAy = 0.0f;
 
-    // =====================================
-    // 4. Integrate acceleration
-    // =====================================
+    // Integrate acceleration to obtain displacement
+    float dx =
+        velocityX * dt +
+        0.5f * worldAx * dt * dt;
 
-    float dx = velocityX * dt
-             + 0.5f * worldAx * dt * dt;
-
-    float dy = velocityY * dt
-             + 0.5f * worldAy * dt * dt;
+    float dy =
+        velocityY * dt +
+        0.5f * worldAy * dt * dt;
 
     velocityX += worldAx * dt;
     velocityY += worldAy * dt;
 
-    // =====================================
-    // 5. Update position and distance
-    // =====================================
-
     positionX += dx;
     positionY += dy;
 
+    // Experimental accumulated travel estimate
     distanceMeters += sqrtf(dx * dx + dy * dy);
 }
 
@@ -670,6 +747,9 @@ static void ResetVelocity(void)
 {
     velocityX = 0.0f;
     velocityY = 0.0f;
+
+    previousDistanceTime = HAL_GetTick();
+    distanceInitialized = 0;
 }
 
 //static void SendSensorData(void)
@@ -1068,45 +1148,260 @@ static uint8_t KY032_IsObstacle(void)
     ) == GPIO_PIN_RESET;
 }
 
-static void KY032_Debug(void)
+static void Motor_SetSpeed(uint16_t left, uint16_t right)
 {
-    static uint32_t lastPrint = 0;
+    if (left > MOTOR_PWM_MAX)
+        left = MOTOR_PWM_MAX;
 
-    if (HAL_GetTick() - lastPrint < 200)
-        return;
+    if (right > MOTOR_PWM_MAX)
+        right = MOTOR_PWM_MAX;
 
-    lastPrint = HAL_GetTick();
-
-    GPIO_PinState sensor =
-        HAL_GPIO_ReadPin(GPIOB, GPIO_PIN_5);
-
-    GPIO_PinState enable =
-        HAL_GPIO_ReadPin(GPIOB, GPIO_PIN_4);
-
-    char msg[100];
-
-    int len = snprintf(
-        msg,
-        sizeof(msg),
-        "KY032 EN=%d OUT=%d Obstacle=%d\r\n",
-        (int)enable,
-        (int)sensor,
-        KY032_IsObstacle()
+    __HAL_TIM_SET_COMPARE(
+        &htim4,
+        MOTOR_LEFT_PWM,
+        left
     );
 
-    if (len > 0 && len < sizeof(msg))
+    __HAL_TIM_SET_COMPARE(
+        &htim4,
+        MOTOR_RIGHT_PWM,
+        right
+    );
+}
+
+static void Motor_Stop(void)
+{
+    // First disable PWM drive
+    Motor_SetSpeed(0, 0);
+
+    // Short brake: both direction inputs HIGH
+    HAL_GPIO_WritePin(
+        GPIOC,
+        GPIO_PIN_0 | GPIO_PIN_1 |
+        GPIO_PIN_2 | GPIO_PIN_3,
+        GPIO_PIN_SET
+    );
+
+    // Keep motor driver operational for short braking
+    HAL_GPIO_WritePin(
+        MOTOR_STBY_PORT,
+        MOTOR_STBY_PIN,
+        GPIO_PIN_SET
+    );
+
+    robotDirection = 'S';
+    robotMovingStraight = 0;
+
+    // Software velocity estimate is zeroed.
+    // This is not a measurement of wheel speed.
+    ResetVelocity();
+}
+
+static void Motor_SetDirection(char direction)
+{
+    // Never allow movement while obstacle is latched
+    if (obstacleLatched)
     {
-        HAL_UART_Transmit(
-            &huart2,
-            (uint8_t*)msg,
-            (uint16_t)len,
-            100
-        );
+        Motor_Stop();
+        return;
     }
 
+    // Reject invalid commands
+    if (direction != 'F' &&
+        direction != 'B' &&
+        direction != 'L' &&
+        direction != 'R')
+    {
+        Motor_Stop();
+        return;
+    }
 
+    // Immediately reject movement if sensor is active
+    if (KY032_IsObstacle())
+    {
+        obstacleLatched = 1;
+        obstacleClearSince = 0;
+        Motor_Stop();
+        return;
+    }
 
+    // Disable drive during direction changes
+    Motor_SetSpeed(0, 0);
+
+    GPIO_PinState leftIN1  = GPIO_PIN_RESET;
+    GPIO_PinState leftIN2  = GPIO_PIN_RESET;
+    GPIO_PinState rightIN1 = GPIO_PIN_RESET;
+    GPIO_PinState rightIN2 = GPIO_PIN_RESET;
+
+    switch (direction)
+    {
+        case 'F':
+            leftIN1  = GPIO_PIN_SET;
+            rightIN1 = GPIO_PIN_SET;
+            break;
+
+        case 'B':
+            leftIN2  = GPIO_PIN_SET;
+            rightIN2 = GPIO_PIN_SET;
+            break;
+
+        case 'L':
+            leftIN2  = GPIO_PIN_SET;
+            rightIN1 = GPIO_PIN_SET;
+            break;
+
+        case 'R':
+            leftIN1  = GPIO_PIN_SET;
+            rightIN2 = GPIO_PIN_SET;
+            break;
+    }
+
+    HAL_GPIO_WritePin(GPIOC, GPIO_PIN_0, leftIN1);
+    HAL_GPIO_WritePin(GPIOC, GPIO_PIN_1, leftIN2);
+
+    HAL_GPIO_WritePin(GPIOC, GPIO_PIN_2, rightIN1);
+    HAL_GPIO_WritePin(GPIOC, GPIO_PIN_3, rightIN2);
+
+    // Release standby
+    HAL_GPIO_WritePin(
+        MOTOR_STBY_PORT,
+        MOTOR_STBY_PIN,
+        GPIO_PIN_SET
+    );
+
+    // Apply speed
+    Motor_SetSpeed(MOTOR_SPEED, MOTOR_SPEED);
+
+    robotDirection = direction;
+
+    // MPU6050 distance estimation is enabled
+    // only for forward/backward travel.
+    robotMovingStraight =
+        (direction == 'F' || direction == 'B');
+
+    if (!robotMovingStraight)
+        ResetVelocity();
 }
+
+#define OBSTACLE_CLEAR_DELAY_MS 200U
+
+static void Motor_ProcessSafety(void)
+{
+    uint32_t now = HAL_GetTick();
+
+    // KY-032: LOW = obstacle detected
+    if (KY032_IsObstacle())
+    {
+        obstacleClearSince = 0;
+
+        if (!obstacleLatched)
+        {
+            obstacleLatched = 1;
+
+            // Stop left and right motors
+            Motor_Stop();
+
+            // Reset estimated velocity
+            ResetVelocity();
+        }
+
+        // Red LED indicates obstacle
+        SetRGB(100, 0, 0);
+
+        return;
+    }
+
+    // KY-032: HIGH = no obstacle
+    if (obstacleLatched)
+    {
+        // Keep motors stopped while waiting for clearance
+        Motor_Stop();
+
+        // Start clearance timer
+        if (obstacleClearSince == 0)
+        {
+            obstacleClearSince = now;
+        }
+
+        // Check whether obstacle has been absent for 200 ms
+        if ((uint32_t)(now - obstacleClearSince)
+                >= OBSTACLE_CLEAR_DELAY_MS)
+        {
+            // Automatically clear obstacle lock
+            obstacleLatched = 0;
+            obstacleClearSince = 0;
+
+            // Remain stopped until a new movement command
+            Motor_Stop();
+
+            // White LED indicates ready
+            SetRGB(50, 50, 50);
+        }
+        else
+        {
+            // Obstacle has only recently disappeared
+            SetRGB(100, 0, 0);
+        }
+    }
+}
+
+static void Motor_ResetObstacle(void)
+{
+    uint32_t now = HAL_GetTick();
+
+    // Sensor must be clear continuously for 200 ms
+    if (KY032_IsObstacle() ||
+        obstacleClearSince == 0 ||
+        (uint32_t)(now - obstacleClearSince) < 200U)
+    {
+        Motor_Stop();
+        return;
+    }
+
+    obstacleLatched = 0;
+
+    Motor_Stop();
+    SetRGB(0, 0, 0);
+}
+//static void KY032_Debug(void)
+//{
+//    static uint32_t lastPrint = 0;
+//
+//    if (HAL_GetTick() - lastPrint < 200)
+//        return;
+//
+//    lastPrint = HAL_GetTick();
+//
+//    GPIO_PinState sensor =
+//        HAL_GPIO_ReadPin(GPIOB, GPIO_PIN_5);
+//
+//    GPIO_PinState enable =
+//        HAL_GPIO_ReadPin(GPIOB, GPIO_PIN_4);
+//
+//    char msg[100];
+//
+//    int len = snprintf(
+//        msg,
+//        sizeof(msg),
+//        "KY032 EN=%d OUT=%d Obstacle=%d\r\n",
+//        (int)enable,
+//        (int)sensor,
+//        KY032_IsObstacle()
+//    );
+//
+//    if (len > 0 && len < sizeof(msg))
+//    {
+//        HAL_UART_Transmit(
+//            &huart2,
+//            (uint8_t*)msg,
+//            (uint16_t)len,
+//            100
+//        );
+//    }
+//
+//
+//
+//}
 /* USER CODE END 0 */
 
 /**
@@ -1156,6 +1451,15 @@ int main(void)
   MPU6050_CheckWHOAMI();
   MPU6050_TestConnection();
 
+  // Start with motors stopped
+  Motor_Stop();
+
+  // Initialize obstacle state
+  obstacleLatched = KY032_IsObstacle() ? 1U : 0U;
+  obstacleClearSince = 0;
+
+  // Initialize RGB indicator
+  SetRGB(0, 0, 0);
 
   HAL_StatusTypeDef mpuStatus = MPU6050_Init();
 
@@ -1235,68 +1539,84 @@ int main(void)
 
     /* USER CODE BEGIN 3 */
 
+	  uint32_t now = HAL_GetTick();
+
+	  // =====================================
+	  // 1. OBSTACLE DETECTION
+	  // =====================================
+
+	  Motor_ProcessSafety();
+
+	  // =====================================
+	  // 2. UART COMMANDS FROM ESP8266
+	  // =====================================
+
+	  UART_ProcessReceivedData();
+
+	  // Check again after processing commands.
+	  Motor_ProcessSafety();
+
+	  // =====================================
+	  // 3. MPU6050 - 100 Hz
+	  // =====================================
+
+	  if ((uint32_t)(now - lastIMU) >= 10U)
+	  {
+		  lastIMU = now;
+
+		  ReadDataMPU();
+
+		  // Ideally call only after a valid IMU read.
+		  CalculateDistance();
+	  }
+
+	  // =====================================
+	  // 4. SENSOR TELEMETRY - 2 Hz
+	  // =====================================
+
+	  if ((uint32_t)(now - lastSend) >= 500U)
+	  {
+		  lastSend = now;
+
+		  SendSensorData();
+	  }
+//
 //	UART_ProcessReceivedData();
 //
 //	uint32_t now = HAL_GetTick();
 //
-//	// =====================================
-//	// MPU6050 UPDATE: 100 Hz
-//	// =====================================
-//
-//	if ((uint32_t)(now - lastIMU) >= IMU_INTERVAL_MS)
+//	// IMU update at 100 Hz
+//	if (now - lastIMU >= 10)
 //	{
 //		lastIMU = now;
 //
 //		ReadDataMPU();
-//		PrintDataMPU();
+//
+//		// Call only after a successful fresh IMU reading
+//		CalculateDistance();
+////
+////		PrintDataMPU();
+//	}
+//
+//	// UART transmission at 2 Hz
+//	if (now - lastSend >= 500)
+//	{
+//		lastSend = now;
+//
 //		SendSensorData();
 //	}
-
-	UART_ProcessReceivedData();
-
-	uint32_t now = HAL_GetTick();
-
-	// IMU update at 100 Hz
-	if (now - lastIMU >= 10)
-	{
-		lastIMU = now;
-
-		ReadDataMPU();
-
-		// Call only after a successful fresh IMU reading
-		CalculateDistance();
 //
-//		PrintDataMPU();
-	}
+//	if(KY032_IsObstacle()){
+//
+//		SetRGB(
+//			(uint8_t)50,
+//			(uint8_t)50,
+//			(uint8_t)50
+//		);
+//
+//		HAL_Delay(10);
+//	}
 
-	// UART transmission at 2 Hz
-	if (now - lastSend >= 500)
-	{
-		lastSend = now;
-
-		SendSensorData();
-	}
-
-	if(KY032_IsObstacle()){
-
-		SetRGB(
-			(uint8_t)50,
-			(uint8_t)50,
-			(uint8_t)50
-		);
-
-		HAL_Delay(10);
-	}else{
-		SetRGB(
-			(uint8_t)0,
-			(uint8_t)0,
-			(uint8_t)0
-		);
-
-		HAL_Delay(10);
-	}
-
-	KY032_Debug();
 
   }
   /* USER CODE END 3 */

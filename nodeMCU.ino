@@ -9,8 +9,8 @@
 #include <string.h>
 
 // Use two DIFFERENT NETPIE device credentials for ESP and gateway.
-const char* WIFI_SSID = "nattsy_2.4G";
-const char* WIFI_PASSWORD = "chaiyachid8821";
+const char* WIFI_SSID = "WIFI_SSID";
+const char* WIFI_PASSWORD = "WIFI_PASSWORD";
 const char* NETPIE_HOST = "mqtt.netpie.io";
 const uint16_t NETPIE_PORT = 1883; // Plain MQTT for initial LAN test; see README security note.
 const char* NETPIE_CLIENT_ID = "a18eb70c-4320-4c45-aa0a-9a8fdc97a77f";

@@ -59,6 +59,14 @@ void Error_Handler(void);
 /* Private defines -----------------------------------------------------------*/
 #define B1_Pin GPIO_PIN_13
 #define B1_GPIO_Port GPIOC
+#define AIN1_Pin GPIO_PIN_0
+#define AIN1_GPIO_Port GPIOC
+#define AIN2_Pin GPIO_PIN_1
+#define AIN2_GPIO_Port GPIOC
+#define BIN1_Pin GPIO_PIN_2
+#define BIN1_GPIO_Port GPIOC
+#define BIN2_Pin GPIO_PIN_3
+#define BIN2_GPIO_Port GPIOC
 #define Motor_wakeup_Pin GPIO_PIN_1
 #define Motor_wakeup_GPIO_Port GPIOA
 #define USART_TX_Pin GPIO_PIN_2
@@ -71,6 +79,8 @@ void Error_Handler(void);
 #define RED_pwm_GPIO_Port GPIOA
 #define GREEN_pwm_Pin GPIO_PIN_7
 #define GREEN_pwm_GPIO_Port GPIOA
+#define DISTANCE_sensor_Pin GPIO_PIN_4
+#define DISTANCE_sensor_GPIO_Port GPIOC
 #define BLUE_pwm_Pin GPIO_PIN_0
 #define BLUE_pwm_GPIO_Port GPIOB
 #define TMS_Pin GPIO_PIN_13
@@ -79,6 +89,12 @@ void Error_Handler(void);
 #define TCK_GPIO_Port GPIOA
 #define SWO_Pin GPIO_PIN_3
 #define SWO_GPIO_Port GPIOB
+#define KY_032_IN_Pin GPIO_PIN_5
+#define KY_032_IN_GPIO_Port GPIOB
+#define PWNA_Pin GPIO_PIN_6
+#define PWNA_GPIO_Port GPIOB
+#define PWNB_Pin GPIO_PIN_7
+#define PWNB_GPIO_Port GPIOB
 
 /* USER CODE BEGIN Private defines */
 
