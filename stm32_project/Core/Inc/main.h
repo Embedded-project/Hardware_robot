@@ -79,8 +79,6 @@ void Error_Handler(void);
 #define RED_pwm_GPIO_Port GPIOA
 #define GREEN_pwm_Pin GPIO_PIN_7
 #define GREEN_pwm_GPIO_Port GPIOA
-#define DISTANCE_sensor_Pin GPIO_PIN_4
-#define DISTANCE_sensor_GPIO_Port GPIOC
 #define BLUE_pwm_Pin GPIO_PIN_0
 #define BLUE_pwm_GPIO_Port GPIOB
 #define TMS_Pin GPIO_PIN_13

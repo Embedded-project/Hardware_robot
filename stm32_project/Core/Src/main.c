@@ -1290,68 +1290,76 @@ static void Motor_SetDirection(char direction)
         ResetVelocity();
 }
 
-#define OBSTACLE_CLEAR_DELAY_MS 200U
+#define OBSTACLE_DETECT_DELAY_MS 10U
+#define OBSTACLE_CLEAR_DELAY_MS  200U
 
 static void Motor_ProcessSafety(void)
 {
+    static uint8_t detecting = 0;
+    static uint8_t clearing = 0;
+
+    static uint32_t detectStart = 0;
+    static uint32_t clearStart = 0;
+
     uint32_t now = HAL_GetTick();
 
-    // KY-032: LOW = obstacle detected
-    if (KY032_IsObstacle())
+    uint8_t obstacle = KY032_IsObstacle();
+
+    // ==================================
+    // Obstacle signal LOW
+    // ==================================
+    if (obstacle)
     {
-        obstacleClearSince = 0;
+        clearing = 0;
 
-        if (!obstacleLatched)
+        if (!detecting)
         {
-            obstacleLatched = 1;
-
-            // Stop left and right motors
-            Motor_Stop();
-
-            // Reset estimated velocity
-            ResetVelocity();
+            detecting = 1;
+            detectStart = now;
         }
 
-        // Red LED indicates obstacle
-        SetRGB(100, 0, 0);
+        if ((uint32_t)(now - detectStart)
+                >= OBSTACLE_DETECT_DELAY_MS)
+        {
+            if (!obstacleLatched)
+            {
+                obstacleLatched = 1;
+                Motor_Stop();
+            }
+        }
 
         return;
     }
 
-    // KY-032: HIGH = no obstacle
+    // ==================================
+    // No obstacle: signal HIGH
+    // ==================================
+    detecting = 0;
+
     if (obstacleLatched)
     {
-        // Keep motors stopped while waiting for clearance
         Motor_Stop();
 
-        // Start clearance timer
-        if (obstacleClearSince == 0)
+        if (!clearing)
         {
-            obstacleClearSince = now;
+            clearing = 1;
+            clearStart = now;
         }
 
-        // Check whether obstacle has been absent for 200 ms
-        if ((uint32_t)(now - obstacleClearSince)
+        if ((uint32_t)(now - clearStart)
                 >= OBSTACLE_CLEAR_DELAY_MS)
         {
-            // Automatically clear obstacle lock
             obstacleLatched = 0;
-            obstacleClearSince = 0;
+            clearing = 0;
 
-            // Remain stopped until a new movement command
             Motor_Stop();
-
-            // White LED indicates ready
-            SetRGB(50, 50, 50);
-        }
-        else
-        {
-            // Obstacle has only recently disappeared
-            SetRGB(100, 0, 0);
         }
     }
+    else
+    {
+        clearing = 0;
+    }
 }
-
 static void Motor_ResetObstacle(void)
 {
     uint32_t now = HAL_GetTick();
@@ -1409,6 +1417,77 @@ static void Motor_ResetObstacle(void)
 //
 //
 //}
+static void Robot_Debug(void)
+{
+    static uint32_t lastDebug = 0;
+
+    uint32_t now = HAL_GetTick();
+
+    if ((uint32_t)(now - lastDebug) < 200U)
+        return;
+
+    lastDebug = now;
+
+    GPIO_PinState ky032Output =
+        HAL_GPIO_ReadPin(GPIOB, GPIO_PIN_5);
+
+    char msg[128];
+
+    int len = snprintf(
+        msg,
+        sizeof(msg),
+        "DIR=%c | KY032=%d | OBSTACLE=%d | LATCH=%d | PWM_A=%lu | PWM_B=%lu\r\n",
+        robotDirection,
+        (int)ky032Output,
+        (int)KY032_IsObstacle(),
+        (int)obstacleLatched,
+        (unsigned long)__HAL_TIM_GET_COMPARE(&htim4, TIM_CHANNEL_1),
+        (unsigned long)__HAL_TIM_GET_COMPARE(&htim4, TIM_CHANNEL_2)
+    );
+
+    if (len > 0 && len < (int)sizeof(msg))
+    {
+        HAL_UART_Transmit(
+            &huart2,
+            (uint8_t *)msg,
+            (uint16_t)len,
+            100
+        );
+    }
+}
+static void KY032_Debug(void)
+{
+    static uint32_t lastPrint = 0;
+
+    uint32_t now = HAL_GetTick();
+
+    if ((uint32_t)(now - lastPrint) < 200U)
+        return;
+
+    lastPrint = now;
+
+    char msg[128];
+
+    int len = snprintf(
+        msg,
+        sizeof(msg),
+        "KY032 OUT=%d | OBSTACLE=%d | LATCH=%d | CLEAR_TIME=%lu\r\n",
+        (int)HAL_GPIO_ReadPin(GPIOB, GPIO_PIN_5),
+        (int)KY032_IsObstacle(),
+        (int)obstacleLatched,
+        (unsigned long)obstacleClearSince
+    );
+
+    if (len > 0 && len < sizeof(msg))
+    {
+        HAL_UART_Transmit(
+            &huart2,
+            (uint8_t *)msg,
+            (uint16_t)len,
+            100
+        );
+    }
+}
 /* USER CODE END 0 */
 
 /**
@@ -1567,6 +1646,7 @@ int main(void)
 	  // Check again after processing commands.
 	  Motor_ProcessSafety();
 
+	  KY032_Debug();
 	  // =====================================
 	  // 3. MPU6050 - 100 Hz
 	  // =====================================
